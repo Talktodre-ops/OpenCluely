@@ -7,7 +7,7 @@ const config = require("./src/core/config");
 // Services
 // Screen capture (image-based)
 const captureService = require("./src/services/capture.service");
-const speechService = require("./src/services/speech.service");
+const whisperService = require("./src/services/whisper.service");
 const llmService = require("./src/services/llm.service");
 
 // Managers
@@ -18,9 +18,15 @@ class ApplicationController {
   constructor() {
     this.isReady = false;
     this.activeSkill = "dsa";
-  // Default to C++ so language is enforced from first run
-  this.codingLanguage = "cpp";
-    this.speechAvailable = false;
+    // Default to C++ so language is enforced from first run
+    this.codingLanguage = "cpp";
+    this.whisperAvailable = false;
+
+    // Initialize Whisper service
+    whisperService.initialize().then(available => {
+      this.whisperAvailable = available;
+      logger.info('Whisper service initialized', { available });
+    });
 
     // Window configurations for reference
     this.windowConfigs = {
@@ -35,13 +41,18 @@ class ApplicationController {
   }
 
   setupStealth() {
-    if (config.get("stealth.disguiseProcess")) {
-      process.title = config.get("app.processTitle");
-    }
+    // Use stealth manager for randomized process naming
+    const stealth = require('./src/core/stealth');
+    const randomName = stealth.randomizeProcessName();
 
-    // Set default stealth app name early
-    app.setName("Terminal "); // Default to Terminal stealth mode
-    process.title = "Terminal ";
+    if (randomName) {
+      app.setName(randomName);
+      logger.info(`Process disguised as: ${randomName}`);
+    } else {
+      // Fallback to Terminal
+      app.setName('Terminal ');
+      process.title = 'Terminal ';
+    }
 
     if (
       process.platform === "darwin" &&
@@ -144,29 +155,28 @@ class ApplicationController {
   }
 
   setupServiceEventHandlers() {
-    speechService.on("recording-started", () => {
+    // Whisper service event handlers
+    whisperService.on("recording-started", () => {
       BrowserWindow.getAllWindows().forEach((window) => {
         window.webContents.send("recording-started");
       });
     });
 
-    speechService.on("recording-stopped", () => {
+    whisperService.on("recording-stopped", () => {
       BrowserWindow.getAllWindows().forEach((window) => {
         window.webContents.send("recording-stopped");
       });
     });
 
-    speechService.on("transcription", (text) => {      
+    whisperService.on("transcription", (text) => {
       // Add transcription to session memory
       sessionManager.addUserInput(text, 'speech');
-      
-      const windows = BrowserWindow.getAllWindows();
-      
-      windows.forEach((window) => {
+
+      BrowserWindow.getAllWindows().forEach((window) => {
         window.webContents.send("transcription-received", { text });
       });
-      
-      // Automatically process transcription with LLM for intelligent response
+
+      // Process transcription with LLM
       setTimeout(async () => {
         try {
           const sessionHistory = sessionManager.getOptimizedHistory();
@@ -180,37 +190,18 @@ class ApplicationController {
       }, 500);
     });
 
-    speechService.on("interim-transcription", (text) => {
+    whisperService.on("error", (error) => {
       BrowserWindow.getAllWindows().forEach((window) => {
-        window.webContents.send("interim-transcription", { text });
-      });
-    });
-
-    speechService.on("status", (status) => {
-      this.speechAvailable = speechService.isAvailable ? speechService.isAvailable() : false;
-      BrowserWindow.getAllWindows().forEach((window) => {
-        window.webContents.send("speech-status", { status, available: this.speechAvailable });
-      });
-      // Also broadcast availability specifically
-      BrowserWindow.getAllWindows().forEach((window) => {
-        window.webContents.send("speech-availability", { available: this.speechAvailable });
-      });
-    });
-
-    speechService.on("error", (error) => {
-      // In error, still compute availability
-      this.speechAvailable = speechService.isAvailable ? speechService.isAvailable() : false;
-      BrowserWindow.getAllWindows().forEach((window) => {
-        window.webContents.send("speech-error", { error, available: this.speechAvailable });
+        window.webContents.send("speech-error", { error });
       });
     });
   }
 
   setupIPCHandlers() {
-  ipcMain.handle("take-screenshot", () => this.triggerScreenshotOCR());
-  ipcMain.handle("list-displays", () => captureService.listDisplays());
-  ipcMain.handle("capture-area", (event, options) => captureService.captureAndProcess(options));
-    
+    ipcMain.handle("take-screenshot", () => this.triggerScreenshotOCR());
+    ipcMain.handle("list-displays", () => captureService.listDisplays());
+    ipcMain.handle("capture-area", (event, options) => captureService.captureAndProcess(options));
+
     // Provide reliable clipboard write via main process
     ipcMain.handle("copy-to-clipboard", (event, text) => {
       try {
@@ -222,28 +213,28 @@ class ApplicationController {
         return false;
       }
     });
-    
+
     ipcMain.handle("get-speech-availability", () => {
-      return speechService.isAvailable ? speechService.isAvailable() : false;
+      return whisperService.isAvailable();
     });
 
     ipcMain.handle("start-speech-recognition", () => {
-      speechService.startRecording();
-      return speechService.getStatus();
+      whisperService.startRecording();
+      return whisperService.getStatus();
     });
 
     ipcMain.handle("stop-speech-recognition", () => {
-      speechService.stopRecording();
-      return speechService.getStatus();
+      whisperService.stopRecording();
+      return whisperService.getStatus();
     });
 
-    // Also handle direct send events for fallback
+    // Also handle direct send events
     ipcMain.on("start-speech-recognition", () => {
-      speechService.startRecording();
+      whisperService.startRecording();
     });
 
     ipcMain.on("stop-speech-recognition", () => {
-      speechService.stopRecording();
+      whisperService.stopRecording();
     });
 
     ipcMain.on("chat-window-ready", () => {
@@ -351,7 +342,7 @@ class ApplicationController {
       // Add chat message to session memory
       sessionManager.addUserInput(text, 'chat');
       logger.debug('Chat message added to session memory', { textLength: text.length });
-      
+
       // Process typed message with LLM in the same way as transcribed text
       setTimeout(async () => {
         try {
@@ -364,13 +355,13 @@ class ApplicationController {
           });
         }
       }, 500);
-      
+
       return { success: true };
     });
 
     ipcMain.handle("get-skill-prompt", (event, skillName) => {
       try {
-        const { promptLoader } = require('./prompt-loader');
+        const { promptLoader } = require('./src/core/prompt-loader');
         const skillPrompt = promptLoader.getSkillPrompt(skillName);
         return skillPrompt;
       } catch (error) {
@@ -422,7 +413,7 @@ class ApplicationController {
       try {
         const connectivity = await llmService.checkNetworkConnectivity();
         const apiTest = await llmService.testConnection();
-        
+
         return {
           success: true,
           connectivity,
@@ -563,31 +554,27 @@ class ApplicationController {
   }
 
   toggleSpeechRecognition() {
-    const isAvailable = typeof speechService.isAvailable === 'function' ? speechService.isAvailable() : !!speechService.getStatus?.().isInitialized;
+    const isAvailable = whisperService.isAvailable();
     if (!isAvailable) {
-      logger.warn("Speech recognition unavailable; toggle ignored");
-      try {
-        windowManager.broadcastToAllWindows("speech-status", { status: 'Speech recognition unavailable', available: false });
-        windowManager.broadcastToAllWindows("speech-availability", { available: false });
-      } catch (e) {}
+      logger.warn("Whisper service unavailable; toggle ignored");
       return;
     }
-    const currentStatus = speechService.getStatus();
+    const currentStatus = whisperService.getStatus();
     if (currentStatus.isRecording) {
       try {
-        speechService.stopRecording();
+        whisperService.stopRecording();
         windowManager.hideChatWindow();
-        logger.info("Speech recognition stopped via global shortcut");
+        logger.info("Whisper recording stopped via global shortcut");
       } catch (error) {
-        logger.error("Error stopping speech recognition:", error);
+        logger.error("Error stopping recording:", error);
       }
     } else {
       try {
-        speechService.startRecording();
+        whisperService.startRecording();
         windowManager.showChatWindow();
-        logger.info("Speech recognition started via global shortcut");
+        logger.info("Whisper recording started via global shortcut");
       } catch (error) {
-        logger.error("Error starting speech recognition:", error);
+        logger.error("Error starting recording:", error);
       }
     }
   }
@@ -695,7 +682,7 @@ class ApplicationController {
     try {
       windowManager.showLLMLoading();
 
-  const capture = await captureService.captureAndProcess();
+      const capture = await captureService.captureAndProcess();
 
       if (!capture.imageBuffer || !capture.imageBuffer.length) {
         windowManager.hideLLMResponse();
@@ -741,7 +728,7 @@ class ApplicationController {
 
       windowManager.hideLLMResponse();
       this.broadcastOCRError(error.message);
-      
+
       sessionManager.addConversationEvent({
         role: 'system',
         content: `Screenshot OCR failed: ${error.message}`,
@@ -761,7 +748,7 @@ class ApplicationController {
       // Check if current skill needs programming language context
       const skillsRequiringProgrammingLanguage = ['dsa'];
       const needsProgrammingLanguage = skillsRequiringProgrammingLanguage.includes(this.activeSkill);
-      
+
       const llmResult = await llmService.processTextWithSkill(
         text,
         this.activeSkill,
@@ -877,7 +864,7 @@ class ApplicationController {
       // Try to provide a fallback response
       try {
         const fallbackResult = llmService.generateIntelligentFallbackResponse(text, this.activeSkill);
-        
+
         sessionManager.addModelResponse(fallbackResult.response, {
           skill: this.activeSkill,
           processingTime: fallbackResult.metadata.processingTime,
@@ -887,12 +874,12 @@ class ApplicationController {
         });
 
         this.broadcastTranscriptionLLMResponse(fallbackResult);
-        
+
         logger.info("Used fallback response for transcription", {
           skill: this.activeSkill,
           fallbackResponse: fallbackResult.response
         });
-        
+
       } catch (fallbackError) {
         logger.error("Fallback response also failed", {
           fallbackError: fallbackError.message
@@ -1015,7 +1002,7 @@ class ApplicationController {
       speechAvailable: this.speechAvailable
     };
   }
-  
+
   saveSettings(settings) {
     try {
       // Update application settings

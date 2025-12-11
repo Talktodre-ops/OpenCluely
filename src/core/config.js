@@ -18,7 +18,7 @@ class ConfigManager {
         isDevelopment: this.env === 'development',
         isProduction: this.env === 'production'
       },
-      
+
       window: {
         defaultWidth: 400,
         defaultHeight: 600,
@@ -28,7 +28,7 @@ class ConfigManager {
           nodeIntegration: false,
           contextIsolation: true,
           enableRemoteModule: false,
-          preload: path.join(__dirname, '../../preload.js')
+          preload: path.join(__dirname, 'preload.js')
         }
       },
 

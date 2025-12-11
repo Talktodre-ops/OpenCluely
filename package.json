@@ -6,6 +6,7 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron . --no-sandbox --disable-gpu",
+    "test": "jest",
     "test-speech": "node test-azure-speech.js",
     "build": "electron-builder",
     "build:mac": "electron-builder --mac",
@@ -27,18 +28,21 @@
   "email": "dev@techycsr.me",
   "license": "ISC",
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.71.2",
     "@google/generative-ai": "^0.24.1",
     "dotenv": "^16.3.1",
-  "markdown": "^0.5.0",
+    "markdown": "^0.5.0",
     "marked": "^15.0.12",
     "microsoft-cognitiveservices-speech-sdk": "^1.40.0",
     "node-record-lpcm16": "^1.0.1",
+    "openai": "^6.10.0",
     "winston": "^3.17.0",
     "winston-daily-rotate-file": "^4.7.1"
   },
   "devDependencies": {
     "electron": "^29.1.0",
-    "electron-builder": "^24.13.3"
+    "electron-builder": "^24.13.3",
+    "jest": "^30.2.0"
   },
   "build": {
     "appId": "com.opencluely.app",

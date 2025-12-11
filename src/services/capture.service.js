@@ -107,9 +107,24 @@ class CaptureService {
   _getTargetDisplay(displayId) {
     const all = screen.getAllDisplays();
     if (!all || all.length === 0) return screen.getPrimaryDisplay();
-    if (displayId == null) return screen.getPrimaryDisplay();
-    const found = all.find(d => d.id === displayId);
-    return found || screen.getPrimaryDisplay();
+
+    // If displayId specified, use it
+    if (displayId != null) {
+      const found = all.find(d => d.id === displayId);
+      return found || screen.getPrimaryDisplay();
+    }
+
+    // Otherwise, get the display where the cursor currently is
+    const cursorPoint = screen.getCursorScreenPoint();
+    const displayAtCursor = screen.getDisplayNearestPoint(cursorPoint);
+
+    logger.debug('Capturing display at cursor position', {
+      cursorPoint,
+      displayId: displayAtCursor.id,
+      displayBounds: displayAtCursor.bounds
+    });
+
+    return displayAtCursor;
   }
 
   _isValidArea(area) {
