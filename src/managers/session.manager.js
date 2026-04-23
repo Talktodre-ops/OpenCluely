@@ -192,9 +192,16 @@ class SessionManager {
    * Get conversation history for LLM context
    */
   getConversationHistory(maxEntries = 20) {
-    // Get recent conversation events (excluding system initialization)
+    // Get only valid chat conversation events (excluding internal telemetry/system init)
+    const validRoles = new Set(['user', 'model', 'assistant', 'system']);
     const conversationEvents = this.sessionMemory
-      .filter(event => event.role !== 'system' || !event.metadata?.isInitialization)
+      .filter(event => {
+        if (!event || typeof event !== 'object') return false;
+        if (!validRoles.has(event.role)) return false;
+        if (typeof event.content !== 'string' || !event.content.trim()) return false;
+        if (event.role === 'system' && event.metadata?.isInitialization) return false;
+        return true;
+      })
       .slice(-maxEntries);
 
     return conversationEvents.map(event => ({
@@ -212,7 +219,13 @@ class SessionManager {
    */
   getFullConversationHistory() {
     const conversationEvents = this.sessionMemory
-      .filter(event => event.role !== 'system' || !event.metadata?.isInitialization);
+      .filter(event => {
+        if (!event || typeof event !== 'object') return false;
+        if (!['user', 'model', 'assistant', 'system'].includes(event.role)) return false;
+        if (typeof event.content !== 'string' || !event.content.trim()) return false;
+        if (event.role === 'system' && event.metadata?.isInitialization) return false;
+        return true;
+      });
 
     return conversationEvents.map(event => ({
       role: event.role,

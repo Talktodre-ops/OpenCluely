@@ -6,8 +6,8 @@ class PromptLoader {
     this.prompts = new Map();
     this.promptsLoaded = false;
     this.skillPromptSent = new Set();
-    // Focus only on DSA
-    this.skillsRequiringProgrammingLanguage = ['dsa'];
+    // Skills that should receive strict programming-language injection
+    this.skillsRequiringProgrammingLanguage = ['dsa', 'programming'];
   }
 
   /**
@@ -27,7 +27,6 @@ class PromptLoader {
       for (const file of files) {
         if (file.endsWith('.md')) {
           const skillName = path.basename(file, '.md');
-          if (skillName !== 'dsa') continue; // only keep DSA
           const filePath = path.join(promptsDir, file);
           const promptContent = fs.readFileSync(filePath, 'utf8');
 
@@ -96,6 +95,14 @@ STRICT REQUIREMENTS:
 - Provide: brief approach, then final ${languageTitle} implementation, followed by time/space complexity.
 - If the user's input is a problem statement (and does not include code), produce a complete, runnable ${languageTitle} solution without asking for clarification.
 - Avoid unnecessary verbosity; focus on correctness, clarity, and efficiency.`;
+        break;
+      case 'programming':
+        languageInjection = `\n\n## IMPLEMENTATION LANGUAGE: ${languageUpper}
+STRICT REQUIREMENTS:
+- All code examples and solutions must be written in ${languageTitle}.
+- Use triple backticks with the language tag \`\`\`${fenceTag}\`\`\` for all code blocks.
+- Follow idiomatic ${languageTitle} conventions and best practices.
+- If the user's input is a problem or task, produce a complete, runnable ${languageTitle} implementation.`;
         break;
       default:
         languageInjection = `\n\n## PROGRAMMING LANGUAGE: ${languageUpper}\nAll code and examples must be in ${languageTitle}. Use code fences with tag: \`\`\`${fenceTag}\`\`\`.`;
@@ -344,6 +351,11 @@ STRICT REQUIREMENTS:
       'coding': 'programming',
       'software-development': 'programming',
       'development': 'programming',
+      'general': 'general',
+      'auto': 'general',
+      'universal': 'general',
+      'all': 'general',
+      'math': 'general',
       'devops': 'devops',
       'dev-ops': 'devops',
       'infrastructure': 'devops',
@@ -367,7 +379,7 @@ STRICT REQUIREMENTS:
     if (!this.promptsLoaded) {
       this.loadPrompts();
     }
-    return ['dsa'];
+    return Array.from(this.prompts.keys());
   }
 
   /**

@@ -1,5 +1,20 @@
 require("dotenv").config();
 
+// Catch crashes before the logger is ready — write to a temp file so we can see them
+const fs = require("fs");
+const os = require("os");
+process.on("uncaughtException", (err) => {
+  const msg = `[CRASH] ${new Date().toISOString()} uncaughtException: ${err.message}\n${err.stack}\n`;
+  fs.appendFileSync(require("path").join(os.tmpdir(), "opencluely-crash.log"), msg);
+  console.error(msg);
+  process.exit(1);
+});
+process.on("unhandledRejection", (reason) => {
+  const msg = `[CRASH] ${new Date().toISOString()} unhandledRejection: ${reason}\n`;
+  fs.appendFileSync(require("path").join(os.tmpdir(), "opencluely-crash.log"), msg);
+  console.error(msg);
+});
+
 const { app, BrowserWindow, globalShortcut, session, ipcMain } = require("electron");
 const logger = require("./src/core/logger").createServiceLogger("MAIN");
 const config = require("./src/core/config");
@@ -17,7 +32,7 @@ const sessionManager = require("./src/managers/session.manager");
 class ApplicationController {
   constructor() {
     this.isReady = false;
-    this.activeSkill = "dsa";
+    this.activeSkill = "general";
     // Default to C++ so language is enforced from first run
     this.codingLanguage = "cpp";
     this.whisperAvailable = false;
@@ -218,23 +233,38 @@ class ApplicationController {
       return whisperService.isAvailable();
     });
 
+    // Renderer tells main "I started recording" — broadcast UI events
     ipcMain.handle("start-speech-recognition", () => {
-      whisperService.startRecording();
+      whisperService.notifyRecordingStarted();
+      windowManager.showChatWindow();
       return whisperService.getStatus();
     });
 
+    // Renderer tells main "I stopped recording" — broadcast UI events
     ipcMain.handle("stop-speech-recognition", () => {
-      whisperService.stopRecording();
+      whisperService.notifyRecordingStopped();
       return whisperService.getStatus();
+    });
+
+    // Renderer sends raw audio bytes for Whisper transcription (no SoX needed)
+    ipcMain.handle("process-audio-data", async (event, arrayBuffer, mimeType) => {
+      try {
+        const buffer = Buffer.from(arrayBuffer);
+        await whisperService.transcribeBuffer(buffer, mimeType || 'audio/webm');
+        return { success: true };
+      } catch (error) {
+        logger.error("Failed to transcribe audio", { error: error.message });
+        return { success: false, error: error.message };
+      }
     });
 
     // Also handle direct send events
     ipcMain.on("start-speech-recognition", () => {
-      whisperService.startRecording();
+      whisperService.notifyRecordingStarted();
     });
 
     ipcMain.on("stop-speech-recognition", () => {
-      whisperService.stopRecording();
+      whisperService.notifyRecordingStopped();
     });
 
     ipcMain.on("chat-window-ready", () => {
@@ -328,6 +358,53 @@ class ApplicationController {
       return { success: true };
     });
 
+    ipcMain.handle("export-chat-history", async () => {
+      try {
+        const { dialog, clipboard } = require("electron");
+        const history = sessionManager.getConversationHistory(500);
+
+        if (!history || history.length === 0) {
+          return { success: false, error: "No conversation history to export" };
+        }
+
+        const date = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const lines = [`# OpenCluely Session Export`, ``, `*Exported: ${new Date().toLocaleString()}*`, ``];
+
+        for (const event of history) {
+          if (event.role === 'system') continue;
+          const time = new Date(event.timestamp).toLocaleTimeString();
+          const label = event.role === 'user' ? '**You**' : '**AI**';
+          lines.push(`### ${label} — ${time}`);
+          lines.push('');
+          lines.push(event.content || '');
+          lines.push('');
+          lines.push('---');
+          lines.push('');
+        }
+
+        const markdown = lines.join('\n');
+
+        const { filePath } = await dialog.showSaveDialog({
+          title: 'Export Chat History',
+          defaultPath: `opencluely-session-${date}.md`,
+          filters: [{ name: 'Markdown', extensions: ['md'] }, { name: 'Text', extensions: ['txt'] }]
+        });
+
+        if (!filePath) {
+          return { success: false, cancelled: true };
+        }
+
+        const fs = require('fs');
+        fs.writeFileSync(filePath, markdown, 'utf8');
+        logger.info('Chat history exported', { filePath, events: history.length });
+        return { success: true, filePath };
+
+      } catch (error) {
+        logger.error('Failed to export chat history', { error: error.message });
+        return { success: false, error: error.message };
+      }
+    });
+
     ipcMain.handle("force-always-on-top", () => {
       windowManager.forceAlwaysOnTopForAllWindows();
       return { success: true };
@@ -411,12 +488,9 @@ class ApplicationController {
 
     ipcMain.handle("run-gemini-diagnostics", async () => {
       try {
-        const connectivity = await llmService.checkNetworkConnectivity();
         const apiTest = await llmService.testConnection();
-
         return {
           success: true,
-          connectivity,
           apiTest,
           timestamp: new Date().toISOString()
         };
@@ -634,9 +708,8 @@ class ApplicationController {
   }
 
   navigateSkill(direction) {
-    const availableSkills = [
-      "dsa",
-    ];
+    const { promptLoader } = require('./src/core/prompt-loader');
+    const availableSkills = promptLoader.getAvailableSkills();
 
     const currentIndex = availableSkills.indexOf(this.activeSkill);
     if (currentIndex === -1) {
@@ -693,7 +766,7 @@ class ApplicationController {
       // Use image directly with LLM and active skill; do not send chat messages here
       const sessionHistory = sessionManager.getOptimizedHistory();
 
-      const skillsRequiringProgrammingLanguage = ['dsa'];
+      const skillsRequiringProgrammingLanguage = ['dsa', 'programming'];
       const needsProgrammingLanguage = skillsRequiringProgrammingLanguage.includes(this.activeSkill);
 
       const llmResult = await llmService.processImageWithSkill(
@@ -746,7 +819,7 @@ class ApplicationController {
       sessionManager.addUserInput(text, 'llm_input');
 
       // Check if current skill needs programming language context
-      const skillsRequiringProgrammingLanguage = ['dsa'];
+      const skillsRequiringProgrammingLanguage = ['dsa', 'programming'];
       const needsProgrammingLanguage = skillsRequiringProgrammingLanguage.includes(this.activeSkill);
 
       const llmResult = await llmService.processTextWithSkill(
@@ -825,10 +898,10 @@ class ApplicationController {
       });
 
       // Check if current skill needs programming language context
-      const skillsRequiringProgrammingLanguage = ['dsa'];
+      const skillsRequiringProgrammingLanguage = ['dsa', 'programming'];
       const needsProgrammingLanguage = skillsRequiringProgrammingLanguage.includes(this.activeSkill);
 
-      const llmResult = await llmService.processTranscriptionWithIntelligentResponse(
+      const llmResult = await llmService.processTextWithSkill(
         cleanText,
         this.activeSkill,
         sessionHistory.recent,
@@ -863,7 +936,7 @@ class ApplicationController {
 
       // Try to provide a fallback response
       try {
-        const fallbackResult = llmService.generateIntelligentFallbackResponse(text, this.activeSkill);
+        const fallbackResult = llmService.generateFallbackResponse(text, this.activeSkill);
 
         sessionManager.addModelResponse(fallbackResult.response, {
           skill: this.activeSkill,
@@ -994,7 +1067,7 @@ class ApplicationController {
   getSettings() {
     return {
       codingLanguage: this.codingLanguage || "cpp", // Default to C++
-      activeSkill: this.activeSkill || "dsa",
+      activeSkill: this.activeSkill || "general",
       appIcon: this.appIcon || "terminal",
       selectedIcon: this.appIcon || "terminal",
       // pass through env-derived settings for UI convenience (masked)

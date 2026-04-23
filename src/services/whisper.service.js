@@ -6,19 +6,12 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-/**
- * OpenAI Whisper speech recognition service
- * Replacement for Azure Speech with better accuracy
- */
 class WhisperService extends EventEmitter {
     constructor() {
         super();
         this.client = null;
         this.isRecording = false;
         this.isInitialized = false;
-        this.recordingProcess = null;
-        this.audioBuffer = [];
-        this.tempAudioFile = null;
     }
 
     async initialize() {
@@ -47,104 +40,88 @@ class WhisperService extends EventEmitter {
         return this.isInitialized;
     }
 
-    async startRecording() {
-        if (!this.isInitialized) {
-            const initialized = await this.initialize();
-            if (!initialized) {
-                this.emit('error', 'Whisper not initialized');
-                return;
-            }
-        }
-
-        if (this.isRecording) {
-            logger.warn('Already recording');
-            return;
-        }
-
+    // Called by IPC when renderer signals recording has started
+    notifyRecordingStarted() {
         this.isRecording = true;
-        this.audioBuffer = [];
-
-        // Create temp file for audio
-        this.tempAudioFile = path.join(os.tmpdir(), `whisper-${Date.now()}.webm`);
-
         this.emit('recording-started');
-        logger.info('Started recording for Whisper');
+        logger.info('Recording started (renderer MediaRecorder)');
+    }
 
-        // Note: Actual audio recording requires native modules or browser APIs
-        // For Electron, you'd use desktopCapturer or navigator.mediaDevices
-        // This is a placeholder - actual implementation would capture audio
+    // Called by IPC when renderer signals recording has stopped
+    notifyRecordingStopped() {
+        this.isRecording = false;
+        this.emit('recording-stopped');
+        logger.info('Recording stopped (renderer MediaRecorder)');
+    }
+
+    // Legacy stubs — kept so existing IPC handlers don't break
+    startRecording() {
+        this.notifyRecordingStarted();
     }
 
     stopRecording() {
-        if (!this.isRecording) {
-            return;
-        }
-
-        this.isRecording = false;
-        this.emit('recording-stopped');
-        logger.info('Stopped recording');
-
-        // Process the recorded audio
-        this.processAudio();
+        this.notifyRecordingStopped();
     }
 
-    async processAudio() {
-        if (!this.tempAudioFile || !fs.existsSync(this.tempAudioFile)) {
-            logger.warn('No audio file to process');
-            return;
+    /**
+     * Transcribe raw audio bytes sent from the renderer (MediaRecorder output).
+     * @param {Buffer} audioBuffer
+     * @param {string} mimeType  e.g. 'audio/webm' or 'audio/ogg'
+     */
+    async transcribeBuffer(audioBuffer, mimeType = 'audio/webm') {
+        if (!this.isInitialized) {
+            const ok = await this.initialize();
+            if (!ok) throw new Error('Whisper not initialized');
         }
 
+        // Pick a file extension Whisper accepts
+        const ext = mimeType.includes('ogg') ? 'ogg'
+                  : mimeType.includes('mp4') ? 'mp4'
+                  : mimeType.includes('wav') ? 'wav'
+                  : 'webm';
+
+        const tempFile = path.join(os.tmpdir(), `whisper-${Date.now()}.${ext}`);
+
         try {
-            logger.info('Processing audio with Whisper API');
+            fs.writeFileSync(tempFile, audioBuffer);
+
+            const stats = fs.statSync(tempFile);
+            if (stats.size < 500) {
+                logger.warn('Audio buffer too small, skipping transcription', { size: stats.size });
+                return null;
+            }
+
+            logger.info('Sending audio to Whisper API', { size: stats.size, ext });
 
             const transcription = await this.client.audio.transcriptions.create({
-                file: fs.createReadStream(this.tempAudioFile),
+                file: fs.createReadStream(tempFile),
                 model: 'whisper-1',
-                language: 'en', // Auto-detect or configurable
                 response_format: 'text'
             });
 
-            logger.info('Transcription completed', {
-                textLength: transcription.length
-            });
-
+            logger.info('Transcription complete', { length: transcription.length });
             this.emit('transcription', transcription);
-
-            // Cleanup temp file
-            try {
-                fs.unlinkSync(this.tempAudioFile);
-            } catch (cleanupError) {
-                logger.debug('Failed to cleanup temp file', { error: cleanupError.message });
-            }
+            return transcription;
 
         } catch (error) {
             logger.error('Whisper transcription failed', { error: error.message });
             this.emit('error', error.message);
+            throw error;
+        } finally {
+            try { fs.unlinkSync(tempFile); } catch (_) {}
         }
     }
 
-    /**
-     * Transcribe an existing audio file
-     * @param {string} audioFilePath - Path to audio file
-     * @returns {Promise<string>} Transcribed text
-     */
     async transcribeFile(audioFilePath) {
-        if (!this.isInitialized) {
-            throw new Error('Whisper service not initialized');
-        }
+        if (!this.isInitialized) throw new Error('Whisper service not initialized');
 
-        try {
-            const transcription = await this.client.audio.transcriptions.create({
-                file: fs.createReadStream(audioFilePath),
-                model: 'whisper-1',
-                response_format: 'text'
-            });
+        const transcription = await this.client.audio.transcriptions.create({
+            file: fs.createReadStream(audioFilePath),
+            model: 'whisper-1',
+            response_format: 'text'
+        });
 
-            return transcription;
-        } catch (error) {
-            logger.error('File transcription failed', { error: error.message });
-            throw error;
-        }
+        return transcription;
     }
 
     getStatus() {
@@ -156,5 +133,4 @@ class WhisperService extends EventEmitter {
     }
 }
 
-// Export singleton
 module.exports = new WhisperService();

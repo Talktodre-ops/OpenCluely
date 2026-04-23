@@ -42,12 +42,16 @@ class OpenAIProvider extends BaseLLMProvider {
 
         try {
             const messages = [];
+            const validRoles = new Set(['user', 'assistant', 'system']);
 
             // Add conversation history
             if (options.conversationHistory && options.conversationHistory.length > 0) {
                 options.conversationHistory.forEach(msg => {
+                    const mappedRole = msg.role === 'model' ? 'assistant' : msg.role;
+                    if (!validRoles.has(mappedRole)) return;
+                    if (typeof msg.content !== 'string' || !msg.content.trim()) return;
                     messages.push({
-                        role: msg.role === 'model' ? 'assistant' : msg.role,
+                        role: mappedRole,
                         content: msg.content
                     });
                 });

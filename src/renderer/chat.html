@@ -676,6 +676,9 @@
           <div class="recording-indicator" id="recordingIndicator"></div>
         </div>
         <div class="header-actions">
+          <button class="icon-button" id="exportHistoryBtn" title="Export chat history as Markdown">
+            <i class="fas fa-download"></i>
+          </button>
           <button class="icon-button" id="clearHistoryBtn" title="Clear chat history">
             <i class="fas fa-trash"></i>
           </button>
@@ -726,12 +729,18 @@
       const listeningDuration = document.getElementById('listeningDuration');
       const interimOverlay = document.getElementById('interimOverlay');
       const clearHistoryBtn = document.getElementById('clearHistoryBtn');
+      const exportHistoryBtn = document.getElementById('exportHistoryBtn');
 
       let isRecording = false;
       let isInteractive = true;
       let listeningStartTime = null;
       let listeningTimer = null;
       let speechAvailable = false;
+
+      // MediaRecorder state
+      let mediaRecorder = null;
+      let audioChunks = [];
+      let activeStream = null;
 
       // Chat persistence and deduplication
       const CHAT_HISTORY_KEY = 'opencluely_chat_history_v1';
@@ -1202,8 +1211,90 @@
       }
 
       // UI Event Listeners
+      if (exportHistoryBtn) {
+        exportHistoryBtn.addEventListener('click', async () => {
+          try {
+            exportHistoryBtn.disabled = true;
+            const result = await window.electronAPI.exportChatHistory();
+            if (result && result.success) {
+              addMessage(`Chat history exported to: ${result.filePath}`, 'system');
+            } else if (result && !result.cancelled) {
+              addMessage(`Export failed: ${result.error || 'Unknown error'}`, 'error');
+            }
+          } catch (err) {
+            addMessage('Export failed: ' + err.message, 'error');
+          } finally {
+            exportHistoryBtn.disabled = false;
+          }
+        });
+      }
+
       if (clearHistoryBtn) {
         clearHistoryBtn.addEventListener('click', () => clearChatHistory());
+      }
+
+      async function startMediaRecording() {
+        try {
+          activeStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+
+          // Pick best supported format
+          const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+            ? 'audio/webm;codecs=opus'
+            : MediaRecorder.isTypeSupported('audio/webm')
+            ? 'audio/webm'
+            : '';
+
+          mediaRecorder = new MediaRecorder(activeStream, mimeType ? { mimeType } : {});
+          audioChunks = [];
+
+          mediaRecorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) audioChunks.push(e.data);
+          };
+
+          mediaRecorder.onstop = async () => {
+            // Stop all mic tracks
+            if (activeStream) {
+              activeStream.getTracks().forEach(t => t.stop());
+              activeStream = null;
+            }
+
+            const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+            const arrayBuffer = await blob.arrayBuffer();
+
+            addMessage('Processing audio...', 'system');
+            showThinkingIndicator();
+
+            try {
+              if (whysperAPI && whysperAPI.sendAudioForTranscription) {
+                const result = await whysperAPI.sendAudioForTranscription(arrayBuffer, blob.type);
+                if (result && !result.success) {
+                  hideThinkingIndicator();
+                  addMessage('Transcription failed: ' + (result.error || 'Unknown error'), 'error');
+                }
+              }
+            } catch (err) {
+              hideThinkingIndicator();
+              addMessage('Transcription error: ' + err.message, 'error');
+            }
+          };
+
+          mediaRecorder.start(1000); // collect chunks every 1s
+          if (whysperAPI) await whysperAPI.startSpeechRecognition();
+          handleRecordingStarted();
+
+        } catch (err) {
+          const msg = err.name === 'NotAllowedError'
+            ? 'Microphone permission denied. Allow mic access and try again.'
+            : 'Could not access microphone: ' + err.message;
+          addMessage(msg, 'error');
+        }
+      }
+
+      function stopMediaRecording() {
+        if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+          mediaRecorder.stop();
+        }
+        if (whysperAPI) whysperAPI.stopSpeechRecognition();
       }
 
       if (micButton) {
@@ -1213,22 +1304,14 @@
             return;
           }
           if (!speechAvailable) {
-            addMessage('Speech recognition is not configured.', 'system');
+            addMessage('Speech recognition is not available. Add an OPENAI_API_KEY to your .env file.', 'system');
             return;
           }
 
-          try {
-            if (isRecording) {
-              if (whysperAPI) {
-                const result = await whysperAPI.stopSpeechRecognition();
-              }
-            } else {
-              if (whysperAPI) {
-                const result = await whysperAPI.startSpeechRecognition();
-              }
-            }
-          } catch (error) {
-            addMessage("Error in recognizing speech", 'error');
+          if (isRecording) {
+            stopMediaRecording();
+          } else {
+            await startMediaRecording();
           }
         });
       }
@@ -1294,11 +1377,15 @@
       }
 
       // Global keyboard shortcuts
-      document.addEventListener('keydown', (e) => {
+      document.addEventListener('keydown', async (e) => {
         if (e.altKey && e.key === 'r') {
           e.preventDefault();
           if (!isInteractive || !speechAvailable) return;
-          micButton && micButton.click();
+          if (isRecording) {
+            stopMediaRecording();
+          } else {
+            await startMediaRecording();
+          }
         }
       });
 

@@ -28,6 +28,14 @@ class ScreenShareDetectorService extends EventEmitter {
             return;
         }
 
+        // The current heuristic is noisy on Windows and can hide all windows
+        // during normal usage. Keep detection opt-in there for stability.
+        const forceEnable = String(process.env.ENABLE_SCREEN_SHARE_DETECTION || '').toLowerCase() === 'true';
+        if (process.platform === 'win32' && !forceEnable) {
+            logger.warn('Screen share detection disabled on Windows (set ENABLE_SCREEN_SHARE_DETECTION=true to enable)');
+            return;
+        }
+
         logger.info('Starting screen share detection');
         this.monitorInterval = setInterval(() => this.checkForScreenShare(), this.checkIntervalMs);
 

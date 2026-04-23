@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   startSpeechRecognition: () => ipcRenderer.invoke('start-speech-recognition'),
   stopSpeechRecognition: () => ipcRenderer.invoke('stop-speech-recognition'),
   getSpeechAvailability: () => ipcRenderer.invoke('get-speech-availability'),
+  sendAudioForTranscription: (arrayBuffer, mimeType) => ipcRenderer.invoke('process-audio-data', arrayBuffer, mimeType),
   
   // Window management
   showAllWindows: () => ipcRenderer.invoke('show-all-windows'),
@@ -23,6 +24,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getWindowStats: () => ipcRenderer.invoke('get-window-stats'),
   
   // Session memory
+  exportChatHistory: () => ipcRenderer.invoke('export-chat-history'),
   getSessionHistory: () => ipcRenderer.invoke('get-session-history'),
   getLLMSessionHistory: () => ipcRenderer.invoke('get-llm-session-history'),
   clearSessionMemory: () => ipcRenderer.invoke('clear-session-memory'),

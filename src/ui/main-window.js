@@ -8,9 +8,10 @@ const logger = {
 
 class MainWindowUI {
     constructor() {
-        this.isInteractive = false;
+        // Match backend default (window manager starts in interactive mode).
+        this.isInteractive = true;
         this.isHidden = false;
-        this.currentSkill = 'dsa'; // Default, will be updated from settings
+        this.currentSkill = 'general'; // Default, will be updated from settings
         this.statusDot = null;
         this.skillIndicator = null;
         this.micButton = null;
@@ -20,8 +21,12 @@ class MainWindowUI {
         
         // Define available skills for navigation
         this.availableSkills = [
-            'dsa'
+            'general',
+            'dsa',
+            'programming'
         ];
+
+        this.stateSyncInterval = null;
         
         this.init();
     }
@@ -43,6 +48,7 @@ class MainWindowUI {
             this.updateSkillIndicator();
             this.updateAllElementStates(); // Update all elements with current state
             this.resizeWindowToContent();
+            this.startStateSync();
             
             logger.info('Main window UI initialized', {
                 component: 'MainWindowUI',
@@ -270,6 +276,27 @@ class MainWindowUI {
             throw new Error('Required UI elements not found');
         }
 
+        // Fallback control: click status dot to toggle interaction mode directly.
+        // This helps when global shortcut handlers are blocked by OS-level bindings.
+        this.statusDot.addEventListener('click', async () => {
+            try {
+                if (!window.electronAPI) return;
+
+                if (this.isInteractive) {
+                    await window.electronAPI.disableWindowInteraction();
+                    this.handleInteractionModeChanged(false);
+                } else {
+                    await window.electronAPI.enableWindowInteraction();
+                    this.handleInteractionModeChanged(true);
+                }
+            } catch (error) {
+                logger.error('Failed to toggle interaction mode from status dot', {
+                    component: 'MainWindowUI',
+                    error: error.message
+                });
+            }
+        });
+
         // Screenshot click handler
         this.screenshotButton.addEventListener('click', () => {
             if (this.isInteractive && window.electronAPI && window.electronAPI.takeScreenshot) {
@@ -277,17 +304,10 @@ class MainWindowUI {
             }
         });
 
-        // Skill indicator click handler toggles DSA skill
+        // Skill indicator click cycles to the next skill
         this.skillIndicator.addEventListener('click', () => {
             if (!this.isInteractive) return;
-            const newSkill = 'dsa';
-            if (window.electronAPI && window.electronAPI.updateActiveSkill) {
-                window.electronAPI.updateActiveSkill(newSkill).then(() => {
-                    this.handleSkillActivated(newSkill);
-                });
-            } else {
-                this.handleSkillActivated(newSkill);
-            }
+            this.navigateSkill(1);
         });
 
         // Check for required elements (settingsIndicator is optional)
@@ -486,6 +506,7 @@ class MainWindowUI {
     handleLLMResponse(data) {
         const skill = data.skill || data.metadata?.skill || 'General';
         const skillNames = {
+            'general': 'AUTO',
             'dsa': 'DSA',
             'behavioral': 'Behavioral', 
             'sales': 'Sales',
@@ -626,6 +647,7 @@ class MainWindowUI {
 
     updateSkillIndicator() {
         const skillNames = {
+            'general': 'AUTO',
             'dsa': 'DSA',
             'behavioral': 'Behavioral', 
             'sales': 'Sales',
@@ -739,6 +761,7 @@ class MainWindowUI {
 
     showSkillChangeNotification(skill, direction) {
         const skillNames = {
+            'general': 'AUTO',
             'dsa': 'DSA',
             'behavioral': 'Behavioral', 
             'sales': 'Sales',
@@ -1129,6 +1152,27 @@ class MainWindowUI {
         if (!this.shortcutsPopover) return;
         if (this._popoverHideTimeout) clearTimeout(this._popoverHideTimeout);
         this._popoverHideTimeout = setTimeout(() => this.hideShortcutsPopover(), 180);
+    }
+
+    startStateSync() {
+        // Keep renderer state aligned with main-process truth.
+        // Some systems can miss a global-shortcut UI event, causing stale dot color.
+        if (this.stateSyncInterval) {
+            clearInterval(this.stateSyncInterval);
+        }
+
+        this.stateSyncInterval = setInterval(async () => {
+            try {
+                if (!window.electronAPI || !window.electronAPI.getWindowStats) return;
+
+                const stats = await window.electronAPI.getWindowStats();
+                if (stats && typeof stats.isInteractive === 'boolean' && stats.isInteractive !== this.isInteractive) {
+                    this.handleInteractionModeChanged(stats.isInteractive);
+                }
+            } catch (_) {
+                // Best-effort sync only; ignore transient IPC errors.
+            }
+        }, 1500);
     }
 }
 

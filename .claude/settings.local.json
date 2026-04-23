@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node -e \"const pl = require\\('./src/core/prompt-loader'\\); pl.promptLoader.loadPrompts\\(\\); console.log\\('Available skills:', pl.promptLoader.getAvailableSkills\\(\\)\\); console.log\\('Skills needing lang:', pl.promptLoader.skillsRequiringProgrammingLanguage\\);\")",
+      "Bash(node -e \"require\\('./src/services/whisper.service'\\); console.log\\('Whisper service loads OK'\\);\")",
+      "Bash(node -e \"require\\('./src/managers/session.manager'\\); console.log\\('Session manager loads OK'\\);\")",
+      "Bash(node -e \"const w = require\\('./src/services/whisper.service'\\); console.log\\('Whisper loads OK, methods:', Object.getOwnPropertyNames\\(Object.getPrototypeOf\\(w\\)\\).filter\\(m => m !== 'constructor'\\)\\);\")",
+      "Bash(node -e \"require\\('./main.js'\\)\")",
+      "Bash(electron . --enable-logging)",
+      "Bash(kill %1)",
+      "Bash(./node_modules/.bin/electron . --enable-logging)",
+      "Bash(node -e \"const electron = require\\('electron'\\); console.log\\('Electron path:', electron\\);\")",
+      "Bash(./node_modules/.bin/electron --version)",
+      "Bash(node -e ' *)",
+      "Bash(node -e \"const path = require\\('path'\\); const os = require\\('os'\\); console.log\\('Crash log will be at:', path.join\\(os.tmpdir\\(\\), 'opencluely-crash.log'\\)\\);\")",
+      "Bash(npm uninstall *)",
+      "Bash(node_modules/.bin/electron main.js)"
+    ]
+  }
+}

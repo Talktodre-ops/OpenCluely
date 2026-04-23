@@ -4,8 +4,8 @@
   "description": "AI Problem Solving Assistant",
   "main": "main.js",
   "scripts": {
-    "start": "electron .",
-    "dev": "electron . --no-sandbox --disable-gpu",
+    "start": "electron main.js",
+    "dev": "electron main.js --no-sandbox --disable-gpu",
     "test": "jest",
     "test-speech": "node test-azure-speech.js",
     "build": "electron-builder",
@@ -33,8 +33,6 @@
     "dotenv": "^16.3.1",
     "markdown": "^0.5.0",
     "marked": "^15.0.12",
-    "microsoft-cognitiveservices-speech-sdk": "^1.40.0",
-    "node-record-lpcm16": "^1.0.1",
     "openai": "^6.10.0",
     "winston": "^3.17.0",
     "winston-daily-rotate-file": "^4.7.1"

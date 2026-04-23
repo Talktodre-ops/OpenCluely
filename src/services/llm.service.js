@@ -223,6 +223,9 @@ class LLMService {
   }
 
   formatImageInstruction(activeSkill, programmingLanguage) {
+    if ((activeSkill || '').toLowerCase() === 'general') {
+      return 'Analyze this screenshot and solve the visible question immediately. Support math, coding, debugging, and technical problem solving. Give the direct final answer first, then concise reasoning.';
+    }
     const langNote = programmingLanguage ? ` Use only ${programmingLanguage.toUpperCase()} for any code.` : '';
     return `Analyze this image for a ${activeSkill.toUpperCase()} question. Extract the problem concisely and provide the best possible solution with explanation and final code.${langNote}`;
   }
